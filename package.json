@@ -38,8 +38,8 @@
   "homepage": "https://github.com/dougrathbone/cgate-studio",
   "type": "commonjs",
   "dependencies": {
-    "adm-zip": "^0.6.1",
-    "cgateweb": "github:dougrathbone/cgateweb#v1.39.2",
+    "adm-zip": "^0.7.2",
+    "cgateweb": "github:dougrathbone/cgateweb#v1.41.4",
     "electron-updater": "^6.8.11",
     "xml2js": "^0.6.2"
   },
