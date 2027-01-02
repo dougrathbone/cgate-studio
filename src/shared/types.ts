@@ -42,6 +42,14 @@ export interface SessionInfo {
   activeNetwork: string | null;
 }
 
+/** Payload pushed after C-Gate sockets recover and the session is reloaded. */
+export interface SessionRestore {
+  projectName: string | null;
+  network: string | null;
+  tree: Tree;
+  levels: Record<string, number>;
+}
+
 /** A command/response line captured for the activity drawer (M7). */
 export interface ActivityEntry {
   id: number;

@@ -45,6 +45,17 @@ describe('preload bridge', () => {
     expect(ipcRenderer.removeListener).toHaveBeenCalledWith('cgate:status', expect.any(Function));
   });
 
+  it('onSessionRestored subscribes, delivers values, and returns an unsubscribe', () => {
+    const cb = jest.fn();
+    const off = api.onSessionRestored(cb);
+    expect(ipcRenderer.on).toHaveBeenCalledWith('cgate:sessionRestored', expect.any(Function));
+    const payload = { projectName: 'TESTPROJ', network: '254', tree: [], levels: { '254/56/4': 200 } };
+    listeners['cgate:sessionRestored']({}, payload);
+    expect(cb).toHaveBeenCalledWith(payload);
+    off();
+    expect(ipcRenderer.removeListener).toHaveBeenCalledWith('cgate:sessionRestored', expect.any(Function));
+  });
+
   it('onState subscribes, delivers values, and returns an unsubscribe', () => {
     const cb = jest.fn();
     const off = api.onState(cb);

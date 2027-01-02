@@ -18,6 +18,7 @@ import type {
   CgateNetworkInfo,
   ActivityEntry,
   AppUpdateStatus,
+  SessionRestore,
 } from '../shared/types';
 import type { CgateServerStatus, CgateProjectInfo } from '../shared/cgateStatus';
 
@@ -88,6 +89,7 @@ interface CgateApi {
   getTree(network: string): Promise<Tree>;
   getServerStatus(): Promise<CgateServerStatus>;
   onStatus(cb: (s: ConnectionStatus) => void): () => void;
+  onSessionRestored?(cb: (payload: SessionRestore) => void): () => void;
   onState(cb: (s: GroupState) => void): () => void;
   onTrigger(cb: (t: TriggerActivity) => void): () => void;
   onTreeChanged(cb: (c: TreeChange) => void): () => void;

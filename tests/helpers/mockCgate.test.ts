@@ -67,4 +67,23 @@ describe('mock C-Gate', () => {
     );
     await mock.close();
   });
+
+  it('dropClients closes accepted sockets while the listener stays up', async () => {
+    const mock = await startMockCgate();
+    const sock = net.createConnection(mock.port, '127.0.0.1');
+    sock.on('error', () => {});
+    await new Promise<void>((resolve, reject) => {
+      sock.once('connect', () => resolve());
+      sock.once('error', reject);
+    });
+    // Server-side registration can lag the client connect event.
+    await new Promise<void>((resolve) => sock.once('data', () => resolve()));
+    const closed = new Promise<void>((resolve) => sock.once('close', () => resolve()));
+    mock.dropClients();
+    await closed;
+    const again = await sendAndCollect(mock.port, 'TREEXML 254', (buf) => buf.includes('344'));
+    expect(again).toContain('<NetworkNumber>254</NetworkNumber>');
+    sock.destroy();
+    await mock.close();
+  });
 });
