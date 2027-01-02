@@ -176,6 +176,53 @@ describe('CgateService session recovery', () => {
     expect(await svc.getProjectName()).toBe('TESTPROJ');
   });
 
+  it('reloads and starts the project when PROJECT USE fails after reconnect', async () => {
+    await connectAndBrowse();
+    mock.commands.length = 0;
+    mock.failNextProjectUse();
+    mock.dropClients();
+    await waitFor(() => svc.getStatus() === 'reconnecting', 'reconnecting before project restore');
+    await waitFor(() => svc.getStatus() === 'connected', 'connected after project restore');
+    expect(mock.commands).toEqual(
+      expect.arrayContaining([
+        'PROJECT USE TESTPROJ',
+        'PROJECT LOAD TESTPROJ',
+        'PROJECT START TESTPROJ',
+      ]),
+    );
+  });
+
+  it('recovers a discovered project after getTree without an explicit USE', async () => {
+    svc = createService();
+    await svc.connect({
+      host: '127.0.0.1',
+      commandPort: mock.port,
+      eventPort: mock.port,
+    });
+    await svc.getTree('254');
+    mock.dropClients();
+    await waitFor(() => svc.getStatus() === 'reconnecting', 'reconnecting after discovered project');
+    await waitFor(() => svc.getStatus() === 'connected', 'connected after discovered project');
+    const tree = await svc.getTree('254');
+    expect(tree[0]?.address).toBe('254');
+  });
+
+  it('lets a fresh connect() replace an in-progress recovery', async () => {
+    await connectAndBrowse();
+    await mock.pause();
+    await waitFor(() => svc.getStatus() === 'reconnecting', 'reconnecting before reconnect');
+    await mock.resume();
+    await svc.connect({
+      host: '127.0.0.1',
+      commandPort: mock.port,
+      eventPort: mock.port,
+      project: 'TESTPROJ',
+    });
+    expect(svc.getStatus()).toBe('connected');
+    const tree = await svc.getTree('254');
+    expect(tree[0]?.address).toBe('254');
+  });
+
   it('keeps LOGIN credentials across recovery', async () => {
     svc = createService();
     await svc.connect({

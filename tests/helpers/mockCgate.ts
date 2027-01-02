@@ -16,6 +16,8 @@ export interface MockCgateHandle {
   pause: () => Promise<void>;
   /** Listen again on the same port after pause(). */
   resume: () => Promise<void>;
+  /** Make the next PROJECT USE command fail with 400. */
+  failNextProjectUse: () => void;
 }
 
 // Starts a fake C-Gate on an ephemeral port. The command port answers
@@ -28,6 +30,7 @@ export async function startMockCgate(): Promise<MockCgateHandle> {
   );
   const clients = new Set<net.Socket>();
   const commands: string[] = [];
+  let failProjectUse = false;
 
   const server = net.createServer((socket) => {
     clients.add(socket);
@@ -55,7 +58,12 @@ export async function startMockCgate(): Promise<MockCgateHandle> {
           socket.write('123-project=TESTPROJ\r\n123 project=ARCHIVE\r\n');
         } else if (/^PROJECT (LOAD|START|USE|SAVE)\b/i.test(line)) {
           commands.push(line);
-          socket.write('200 OK.\r\n');
+          if (/^PROJECT USE\b/i.test(line) && failProjectUse) {
+            failProjectUse = false;
+            socket.write('400 Project not active.\r\n');
+          } else {
+            socket.write('200 OK.\r\n');
+          }
         } else if (/^NET LIST/i.test(line)) {
           commands.push(line);
           socket.write(
@@ -178,5 +186,8 @@ export async function startMockCgate(): Promise<MockCgateHandle> {
         server.listen(port, '127.0.0.1', () => resolve());
         server.once('error', reject);
       }),
+    failNextProjectUse: () => {
+      failProjectUse = true;
+    },
   };
 }

@@ -140,4 +140,47 @@ describe('App session recovery', () => {
     expect(screen.getByText('ON 50%')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /C-Gate status: connected/i })).toBeInTheDocument();
   });
+
+  it('keeps the current tree when recovery reports no network', async () => {
+    const { fireRestored } = installApi();
+    render(<App />);
+    await screen.findByText('Home');
+    await act(async () => {
+      fireEvent.click(screen.getByText('Connect'));
+    });
+    expect(await screen.findByText(/Kitchen/)).toBeInTheDocument();
+
+    act(() => {
+      fireRestored({
+        projectName: null,
+        network: null,
+        tree: [],
+        levels: {},
+      });
+    });
+
+    expect(screen.getByText(/Kitchen/)).toBeInTheDocument();
+  });
+
+  it('still applies the restored tree when network health refresh fails', async () => {
+    const { fireRestored } = installApi();
+    ((window as any).cgate.net.health as jest.Mock).mockRejectedValue(new Error('health down'));
+    render(<App />);
+    await screen.findByText('Home');
+    await act(async () => {
+      fireEvent.click(screen.getByText('Connect'));
+    });
+    expect(await screen.findByText(/Kitchen/)).toBeInTheDocument();
+
+    act(() => {
+      fireRestored({
+        projectName: 'TESTPROJ',
+        network: '254',
+        tree: restoredTree,
+        levels: { '254/56/4': 0 },
+      });
+    });
+
+    await waitFor(() => expect(screen.getByText(/Lounge/)).toBeInTheDocument());
+  });
 });
