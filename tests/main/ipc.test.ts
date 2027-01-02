@@ -139,11 +139,14 @@ describe('registerIpc', () => {
     const svc = registerIpc(() => ({ webContents: { send } } as any), fakeStore(), fakeLabelStore());
     svc.emit('status', 'connected');
     svc.emit('state', { address: '254/56/4', level: 128, on: true });
+    const restored = { projectName: 'TESTPROJ', network: '254', tree: [], levels: {} };
+    svc.emit('sessionRestored', restored);
     expect(send).toHaveBeenCalledWith(CHANNELS.status, 'connected');
     expect(send).toHaveBeenCalledWith(
       CHANNELS.state,
       expect.objectContaining({ address: '254/56/4', level: 128, on: true }),
     );
+    expect(send).toHaveBeenCalledWith(CHANNELS.sessionRestored, restored);
   });
 
   it('does not throw when there is no window to forward to', () => {

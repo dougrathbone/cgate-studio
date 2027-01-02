@@ -8,6 +8,7 @@ import type {
   GroupDetail,
   CgateNetworkInfo,
   ActivityEntry,
+  SessionRestore,
 } from '../shared/types';
 import { CONNECTION_SUPERSEDED, networkNeedsForce } from '../shared/types';
 import type { CgateObjectParams } from '../shared/types';
@@ -20,7 +21,7 @@ import {
 } from './cgateStatusParse';
 import { parseNetworkLines, parseNetworkHealthFromGet } from './cgateSessionParse';
 import { formatCgateSetValue, parseObjectParams } from './cgateParamParse';
-import { CgateConnection } from 'cgateweb/cgate-client';
+import { CgateConnection, backoffDelay } from 'cgateweb/cgate-client';
 import { parseTreeXml } from '../cgate-client/treexml';
 import { CgateCommandChannel } from './cgateCommandChannel';
 import { CgateEventBridge } from './cgateEventBridge';
@@ -29,17 +30,38 @@ const TREE_START = /^343/m;
 const TREE_END = /^344[ \t]/m;
 const TREE_TIMEOUT_MS = 10000;
 
+export type CgateServiceOptions = {
+  reconnectInitialMs?: number;
+  reconnectMaxMs?: number;
+  reconnectJitter?: boolean;
+};
+
 export class CgateService extends EventEmitter {
   private command: CgateConnection | null = null;
   private event: CgateConnection | null = null;
   private status: ConnectionStatus = 'disconnected';
   private projectName: string | null = null;
+  private activeNetwork: string | null = null;
   private serverGreeting: string | null = null;
-  private connectOpts: Pick<ConnectOptions, 'host' | 'commandPort' | 'eventPort'> | null = null;
+  private connectOpts: ConnectOptions | null = null;
   private connectGeneration = 0;
   private networkHealth = new Map<string, CgateNetworkInfo>();
   private lastError: string | null = null;
+  private sessionArmed = false;
+  private recovering = false;
+  private recoveryAttempt = 0;
+  private recoveryTimer: ReturnType<typeof setTimeout> | null = null;
   private static readonly SYNC_TIMEOUT_MS = 120_000;
+  private readonly reconnectInitialMs: number;
+  private readonly reconnectMaxMs: number;
+  private readonly reconnectJitter: boolean;
+
+  constructor(opts: CgateServiceOptions = {}) {
+    super();
+    this.reconnectInitialMs = opts.reconnectInitialMs ?? 1000;
+    this.reconnectMaxMs = opts.reconnectMaxMs ?? 30_000;
+    this.reconnectJitter = opts.reconnectJitter ?? true;
+  }
 
   private readonly channel = new CgateCommandChannel({
     onActivity: (entry) => this.emit('activity', entry),
@@ -60,12 +82,6 @@ export class CgateService extends EventEmitter {
     this.emit('status', s);
   }
 
-  private safeEmitError(e: Error) {
-    this.lastError = e.message ? String(e.message).slice(0, 500) : 'Unknown error';
-    this.setStatus('error');
-    if (this.listenerCount('error') > 0) this.emit('error', e);
-  }
-
   private teardownConnections(): void {
     this.channel.teardown();
     this.events.reset();
@@ -76,6 +92,99 @@ export class CgateService extends EventEmitter {
     this.networkHealth.clear();
   }
 
+  private cancelRecovery(): void {
+    if (this.recoveryTimer) {
+      clearTimeout(this.recoveryTimer);
+      this.recoveryTimer = null;
+    }
+    this.recovering = false;
+    this.recoveryAttempt = 0;
+  }
+
+  private onSocketLost(gen: number): void {
+    if (this.connectGeneration !== gen) return;
+    if (!this.sessionArmed) return;
+    if (this.status === 'disconnected' || this.status === 'connecting') return;
+    this.beginRecovery();
+  }
+
+  private beginRecovery(): void {
+    if (this.recovering) return;
+    if (!this.connectOpts) return;
+    this.sessionArmed = false;
+    this.recovering = true;
+    this.setStatus('reconnecting');
+    this.teardownConnections();
+    this.scheduleRecovery();
+  }
+
+  private scheduleRecovery(): void {
+    if (!this.recovering || !this.connectOpts) return;
+    const delay = backoffDelay(this.recoveryAttempt, {
+      initialMs: this.reconnectInitialMs,
+      maxMs: this.reconnectMaxMs,
+      jitter: this.reconnectJitter,
+    });
+    this.recoveryAttempt += 1;
+    this.recoveryTimer = setTimeout(() => {
+      this.recoveryTimer = null;
+      void this.attemptRecovery();
+    }, delay);
+  }
+
+  private async attemptRecovery(): Promise<void> {
+    if (!this.recovering || !this.connectOpts) return;
+    const gen = this.connectGeneration;
+    const opts = this.connectOpts;
+    try {
+      await this.openSockets(opts, gen);
+      this.assertConnectGeneration(gen);
+      await this.restoreSession();
+      this.assertConnectGeneration(gen);
+      this.recovering = false;
+      this.recoveryAttempt = 0;
+      this.sessionArmed = true;
+      this.lastError = null;
+      this.setStatus('connected');
+    } catch (e) {
+      if (e instanceof Error && e.message === CONNECTION_SUPERSEDED) return;
+      if (this.connectGeneration !== gen || !this.recovering) return;
+      this.lastError = e instanceof Error ? e.message.slice(0, 500) : String(e);
+      this.teardownConnections();
+      this.setStatus('reconnecting');
+      this.scheduleRecovery();
+    }
+  }
+
+  private async restoreSession(): Promise<void> {
+    const project = this.projectName;
+    if (project) {
+      try {
+        await this.useProject(project);
+      } catch {
+        await this.loadProject(project).catch(() => {});
+        await this.startProject(project).catch(() => {});
+        await this.useProject(project);
+      }
+    }
+
+    const network = this.activeNetwork;
+    let tree: Tree = [];
+    let levels: Record<string, number> = {};
+    if (network) {
+      tree = await this.getTree(network);
+      const apps = [...new Set(tree.flatMap((n) => n.applications.map((a) => a.address)))];
+      levels = await this.getNetworkLevels(network, apps);
+    }
+    const payload: SessionRestore = {
+      projectName: this.projectName,
+      network,
+      tree,
+      levels,
+    };
+    this.emit('sessionRestored', payload);
+  }
+
   private assertConnectGeneration(gen: number): void {
     if (this.connectGeneration !== gen) {
       throw new Error(CONNECTION_SUPERSEDED);
@@ -84,33 +193,19 @@ export class CgateService extends EventEmitter {
 
   async connect(opts: ConnectOptions): Promise<void> {
     const gen = ++this.connectGeneration;
+    this.cancelRecovery();
+    this.sessionArmed = false;
     this.teardownConnections();
     this.assertConnectGeneration(gen);
     this.setStatus('connecting');
     this.lastError = null;
     this.projectName = opts.project ?? null;
-    this.connectOpts = { host: opts.host, commandPort: opts.commandPort, eventPort: opts.eventPort };
+    this.activeNetwork = null;
+    this.connectOpts = { ...opts };
     this.serverGreeting = null;
-    this.command = new CgateConnection('command', opts.host, opts.commandPort, {
-      cgateusername: opts.username,
-      cgatepassword: opts.password,
-    });
-    this.event = new CgateConnection('event', opts.host, opts.eventPort, {});
-    this.channel.setConnection(this.command);
-    this.channel.resetBuffers();
-    this.events.reset();
-
-    this.command.on('data', (buf: Buffer) => this.channel.onData(buf));
-    this.event.on('data', (buf: Buffer) => this.events.onData(buf));
-    this.command.on('error', (e: Error) => this.safeEmitError(e));
-    this.event.on('error', (e: Error) => this.safeEmitError(e));
-    this.event.on('close', () => this.setStatus('reconnecting'));
 
     try {
-      await Promise.all([
-        this.waitForConnect(this.command),
-        this.waitForConnect(this.event),
-      ]);
+      await this.openSockets(opts, gen);
       this.assertConnectGeneration(gen);
     } catch (e) {
       if (e instanceof Error && e.message === CONNECTION_SUPERSEDED) throw e;
@@ -123,9 +218,43 @@ export class CgateService extends EventEmitter {
       this.lastError = e instanceof Error ? e.message : String(e);
       throw e;
     }
+    this.sessionArmed = true;
+    this.setStatus('connected');
+  }
+
+  private async openSockets(opts: ConnectOptions, gen: number): Promise<void> {
+    this.command = new CgateConnection('command', opts.host, opts.commandPort, {
+      cgateusername: opts.username,
+      cgatepassword: opts.password,
+    });
+    this.event = new CgateConnection('event', opts.host, opts.eventPort, {});
+    this.channel.setConnection(this.command);
+    this.channel.resetBuffers();
+    this.events.reset();
+
+    this.command.on('data', (buf: Buffer) => this.channel.onData(buf));
+    this.event.on('data', (buf: Buffer) => this.events.onData(buf));
+    this.command.on('error', () => this.onSocketLost(gen));
+    this.event.on('error', () => this.onSocketLost(gen));
+    this.command.on('close', () => this.onSocketLost(gen));
+    this.event.on('close', () => this.onSocketLost(gen));
+
+    try {
+      await Promise.all([
+        this.waitForConnect(this.command),
+        this.waitForConnect(this.event),
+      ]);
+      this.assertConnectGeneration(gen);
+    } catch (e) {
+      this.command?.disconnect();
+      this.event?.disconnect();
+      this.command = null;
+      this.event = null;
+      this.channel.setConnection(null);
+      throw e;
+    }
     await this.channel.drainHandshake();
     this.assertConnectGeneration(gen);
-    this.setStatus('connected');
   }
 
   private waitForConnect(conn: CgateConnection): Promise<void> {
@@ -149,6 +278,7 @@ export class CgateService extends EventEmitter {
   }
 
   async getTree(network: string): Promise<Tree> {
+    this.activeNetwork = network;
     const project = await this.getProjectName();
     if (project) {
       try {
@@ -527,8 +657,11 @@ export class CgateService extends EventEmitter {
 
   async disconnect(): Promise<void> {
     this.connectGeneration++;
+    this.sessionArmed = false;
+    this.cancelRecovery();
     this.teardownConnections();
     this.projectName = null;
+    this.activeNetwork = null;
     this.connectOpts = null;
     this.lastError = null;
     this.setStatus('disconnected');

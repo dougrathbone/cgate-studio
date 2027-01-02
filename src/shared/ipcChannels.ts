@@ -4,6 +4,7 @@ export const CHANNELS = {
   disconnect: 'cgate:disconnect',
   getTree: 'cgate:getTree',
   status: 'cgate:status', // main -> renderer push
+  sessionRestored: 'cgate:sessionRestored', // main -> renderer push
   state: 'cgate:state', // main -> renderer push
   sitesList: 'sites:list',
   sitesAdd: 'sites:add',

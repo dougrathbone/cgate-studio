@@ -28,6 +28,7 @@ import type {
   ActivityEntry,
   UiMode,
   AppUpdateStatus,
+  SessionRestore,
 } from '../shared/types';
 import { CONNECTION_SUPERSEDED } from '../shared/types';
 import type { CgateServerStatus, CgateProjectInfo } from '../shared/cgateStatus';
@@ -324,6 +325,29 @@ export function App() {
       if (imp) setImported(imp);
     });
     const offStatus = cgate().onStatus(setStatus);
+    const offSessionRestored = cgate().onSessionRestored?.((payload: SessionRestore) => {
+      const gen = connectGen.current;
+      const enrichGenForTree = ++enrichGen.current;
+      setError(null);
+      if (payload.projectName) setProjectName(payload.projectName);
+      if (payload.network) setActiveNetwork(payload.network);
+      const imp = importedRef.current;
+      const display = imp ? applyImportedLabels(payload.tree, imp) : payload.tree;
+      if (display.length > 0 || payload.network) setTree(display);
+      const nextStates: Record<string, GroupState> = {};
+      for (const [address, level] of Object.entries(payload.levels)) {
+        nextStates[address] = { address, level, on: level > 0, ramping: false };
+      }
+      setStates(nextStates);
+      if (payload.network) {
+        void cgate().net.health(payload.network).then((health) => {
+          if (connectGen.current === gen) setNetworkHealth(health);
+        }).catch(() => {});
+      }
+      if (enrichGen.current === enrichGenForTree) {
+        void enrichTree(collectGroups(display), enrichGenForTree);
+      }
+    }) ?? (() => {});
     const offState = cgate().onState((s) =>
       setStates((prev) => ({ ...prev, [s.address]: s })));
     const offTrigger = cgate().onTrigger((t) => setLastTrigger(t));
@@ -345,6 +369,7 @@ export function App() {
     const offUpdate = cgate().onUpdate?.(setUpdateStatus) ?? (() => {});
     return () => {
       offStatus();
+      offSessionRestored();
       offState();
       offTrigger();
       offMeasurement();

@@ -18,6 +18,7 @@ import type {
   CgateNetworkInfo,
   ActivityEntry,
   AppUpdateStatus,
+  SessionRestore,
 } from '../shared/types';
 import type { CgateServerStatus, CgateProjectInfo } from '../shared/cgateStatus';
 import type { CgateObjectParams } from '../shared/types';
@@ -32,6 +33,11 @@ contextBridge.exposeInMainWorld('cgate', {
     const h = (_e: unknown, s: ConnectionStatus) => cb(s);
     ipcRenderer.on(CH.status, h);
     return () => ipcRenderer.removeListener(CH.status, h);
+  },
+  onSessionRestored: (cb: (payload: SessionRestore) => void) => {
+    const h = (_e: unknown, payload: SessionRestore) => cb(payload);
+    ipcRenderer.on(CH.sessionRestored, h);
+    return () => ipcRenderer.removeListener(CH.sessionRestored, h);
   },
   onState: (cb: (s: GroupState) => void) => {
     const h = (_e: unknown, s: GroupState) => cb(s);

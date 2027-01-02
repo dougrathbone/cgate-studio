@@ -53,8 +53,10 @@ its documented interface." CBus Studio is that front-end.
   Optional default project/network are stored with the site. Optional C-Gate
   LOGIN passwords are encrypted with the OS keychain (`safeStorage`) when
   available; otherwise login is session-only and not written to disk.
-- Connect to an existing C-Gate over TCP (command + event/status ports). Explicit
-  **Disconnect** tears the session down without auto-reconnect.
+- Connect to an existing C-Gate over TCP (command + event/status ports). If the
+  command or event connection drops, Studio reconnects with backoff, restores the
+  selected project and network, reloads the tree and levels, and returns to
+  connected. Explicit **Disconnect** tears the session down without auto-reconnect.
 - Pick the active **project** and **network** from the header session bar
   (`PROJECT DIR`/`LIST`/`LOAD`/`START`/`USE`, `NET LIST`) — no hardcoded network.
 - **Network health** status bar: State / InterfaceState / SyncState, plus Open /

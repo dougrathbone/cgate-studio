@@ -17,6 +17,7 @@ import type {
   TreeChange,
   MeasurementState,
   ActivityEntry,
+  SessionRestore,
 } from '../shared/types';
 import type { AutoUpdateHandle } from './autoUpdate';
 import {
@@ -69,6 +70,8 @@ export function registerIpc(
   const svc = new CgateService();
 
   svc.on('status', (s) => getWindow()?.webContents.send(CHANNELS.status, s));
+  svc.on('sessionRestored', (payload: SessionRestore) =>
+    getWindow()?.webContents.send(CHANNELS.sessionRestored, payload));
   svc.on('state', (st) => getWindow()?.webContents.send(CHANNELS.state, st));
   svc.on('trigger', (t: TriggerActivity) => getWindow()?.webContents.send(CHANNELS.trigger, t));
   svc.on('treeChanged', (c: TreeChange) => getWindow()?.webContents.send(CHANNELS.treeChanged, c));

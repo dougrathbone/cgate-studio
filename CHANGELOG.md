@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixes
+
+* **session:** recover a dropped C-Gate command or event connection with backoff, restore the selected project and network, reload TREEXML and levels, then return to connected
+
 ## [1.4.3](https://github.com/dougrathbone/cgate-studio/compare/v1.4.2...v1.4.3) (2026-10-09)
 
 ### Features
